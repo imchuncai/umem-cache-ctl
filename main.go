@@ -59,7 +59,8 @@ func usage() {
 	fmt.Printf(`
 Usage:
   umem-cache-ctl [-tls_key <path> -tls_cert <path> -tls_ca_cert <path>]
-                 [-timeout <seconds>] <init|change|cluster|stat|stats|warmup>
+                 [-timeout <seconds>]
+		 <init|change|leader|cluster|cluster-volatile|stat|stats|warmup>
 		 <address...>
 
 Example:
@@ -75,15 +76,16 @@ func printError(err error) {
 }
 
 func __cluster(addresses []string, config client.Config) (client.Cluster, error) {
-	c, err := client.NewCluster(addresses, config)
+	c, err := client.New(config, addresses...)
 	if err != nil {
 		return client.Cluster{}, err
 	}
+	defer c.Close()
 
 	return c.Cluster()
 }
 
-func stats(clients []*client.Client) []proto.Stats {
+func stats(clients []*client.StatsClient) []proto.Stats {
 	all := make([]proto.Stats, 0, len(clients))
 	for _, client := range clients {
 		all = append(all, client.Stats()...)
@@ -164,7 +166,7 @@ func __printStats(now time.Time, nodes int, old, new []proto.Stats) {
 	)
 }
 
-func printStats(clients []*client.Client) {
+func printStats(clients []*client.StatsClient) {
 	fmt.Printf("\n\n\n\n\n")
 	old := stats(clients)
 	ticker := time.NewTicker(2 * time.Second)
@@ -239,18 +241,12 @@ func __set(deadline time.Time, address string, size uint64, config *tls.Config) 
 }
 
 func warmup(deadline time.Time, address string, config client.Config) error {
-	cli, err := client.New(address, config)
+	conf, err := client.AdminConfig(deadline, address, config.TLSConfig)
 	if err != nil {
-		return fmt.Errorf("new client failed: %w", err)
-	}
-	defer cli.Close()
-
-	stats := cli.Stats()
-	if stats[0].Error != nil {
-		return fmt.Errorf("get stats failed: %w", stats[0].Error)
+		return fmt.Errorf("request config failed: %w", err)
 	}
 
-	size := stats[0].ConfigMemLimit / uint64(stats[0].ConfigThreadNR)
+	size := conf.MemLimit / uint64(conf.ThreadNR)
 	for {
 		ok, err := __set(deadline, address, size, config.TLSConfig)
 		if err != nil {
@@ -300,6 +296,13 @@ func main() {
 			return
 		}
 		fmt.Println("Success! But you still have to confirm it using the `cluster` command.")
+	case "leader":
+		leader, err := client.AdminLeader(deadline, addresses[0], config.TLSConfig)
+		if err != nil {
+			printError(fmt.Errorf("get leader failed: %w", err))
+			return
+		}
+		fmt.Println(leader.String())
 	case "cluster":
 		cluster, err := __cluster(addresses, config)
 		if err != nil {
@@ -309,17 +312,28 @@ func main() {
 
 		fmt.Printf("type: %v, version: %d, leader: %s\n", cluster.Type, cluster.Version, cluster.Leader.String())
 		for _, m := range cluster.Machines {
-			fmt.Printf("%s id: %d stability: %d version: %d available: %v\n",
-				m.Addr.String(), m.ID, m.Stability, m.Version, m.Available())
+			fmt.Printf("%s id: %d order: %d stability: %d version: %d available: %v\n",
+				m.Addr.String(), m.ID, m.Order, m.Stability, m.Version, m.Available())
+		}
+	case "cluster-volatile":
+		cluster, err := client.AdminCluster(deadline, addresses[0], config.TLSConfig)
+		if err != nil {
+			printError(fmt.Errorf("get cluster failed: %w", err))
+			return
+		}
+
+		fmt.Printf("type: %v, version: %d\n", cluster.Type, cluster.Version)
+		for _, m := range cluster.Machines {
+			fmt.Printf("%s id: %d order: %d stability: %d version: %d available: %v\n",
+				m.Addr.String(), m.ID, m.Order, m.Stability, m.Version, m.Available())
 		}
 	case "stat":
-		c, err := client.New(addresses[0], config)
+		c, err := client.NewStatsClient(addresses[0], config.Timeout, config.TLSConfig)
 		if err != nil {
 			printError(err)
 			return
 		}
-		clients := []*client.Client{c}
-		printStats(clients)
+		printStats([]*client.StatsClient{c})
 	case "stats":
 		cluster, err := __cluster(addresses, config)
 		if err != nil {
@@ -327,9 +341,9 @@ func main() {
 			return
 		}
 
-		clients := make([]*client.Client, len(cluster.Machines))
+		clients := make([]*client.StatsClient, len(cluster.Machines))
 		for i, m := range cluster.Machines {
-			clients[i], err = client.New(m.Addr.String(), config)
+			clients[i], err = client.NewStatsClient(m.Addr.String(), config.Timeout, config.TLSConfig)
 			if err != nil {
 				printError(fmt.Errorf("new client: %s failed: %w", m.Addr.String(), err))
 				return
