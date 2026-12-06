@@ -37,12 +37,12 @@ func parseConfig() (client.Config, error) {
 	if tlsFull {
 		cert, err := tls.LoadX509KeyPair(*tlsCert, *tlsKey)
 		if err != nil {
-			return client.Config{}, fmt.Errorf("load tls_key and tls_cert failed: %w", err)
+			return client.Config{}, fmt.Errorf("load tls-key and tls-cert failed: %w", err)
 		}
 
 		caCert, err := os.ReadFile(*tlsCaCert)
 		if err != nil {
-			return client.Config{}, fmt.Errorf("load tls_ca_cert failed: %w", err)
+			return client.Config{}, fmt.Errorf("load tls-ca-cert failed: %w", err)
 		}
 
 		caCertPool := x509.NewCertPool()
@@ -58,7 +58,7 @@ func parseConfig() (client.Config, error) {
 func usage() {
 	fmt.Printf(`
 Usage:
-  umem-cache-ctl [-tls_key <path> -tls_cert <path> -tls_ca_cert <path>]
+  umem-cache-ctl [-tls-key <path> -tls-cert <path> -tls-ca-cert <path>]
                  [-timeout <seconds>]
 		 <init|change|leader|cluster|cluster-volatile|stat|stats|warmup>
 		 <address...>
