@@ -59,8 +59,8 @@ func usage() {
 	fmt.Printf(`
 Usage:
   umem-cache-ctl [-tls-key <path> -tls-cert <path> -tls-ca-cert <path>]
-                 [-timeout <seconds>]
-		 <init|change|leader|cluster|cluster-volatile|stat|stats|warmup>
+                 [-timeout <seconds>] <init|change|config|leader|cluster|
+		 cluster-volatile|stat|stats|warmup>
 		 <address...>
 
 Example:
@@ -78,7 +78,7 @@ func printError(err error) {
 func __cluster(addresses []string, config client.Config) (client.Cluster, error) {
 	c, err := client.New(config, addresses...)
 	if err != nil {
-		return client.Cluster{}, err
+		return client.Cluster{}, fmt.Errorf("new client failed: %w", err)
 	}
 	defer c.Close()
 
@@ -138,7 +138,7 @@ func __printStats(now time.Time, nodes int, old, new []proto.Stats) {
 		strconv.FormatUint(gets, 10),
 		strconv.FormatUint(hits, 10),
 		strconv.FormatUint(dels, 10),
-		fmt.Sprintf("   %.02f%%", float64(hits)/float64(gets)),
+		fmt.Sprintf("   %.02f%%", float64(hits*100)/float64(gets)),
 	})
 	c2 := align([]string{
 		strconv.FormatUint(deltaGets, 10) + "/s",
@@ -259,6 +259,20 @@ func warmup(deadline time.Time, address string, config client.Config) error {
 	}
 }
 
+func sizeString(v uint64) string {
+	if v >= 1<<40 {
+		return fmt.Sprintf("%dt", v>>40)
+	} else if v >= 1<<30 {
+		return fmt.Sprintf("%dg", v>>30)
+	} else if v >= 1<<20 {
+		return fmt.Sprintf("%dm", v>>20)
+	} else if v >= 1<<10 {
+		return fmt.Sprintf("%dk", v>>10)
+	} else {
+		return fmt.Sprintf("%db", v)
+	}
+}
+
 func main() {
 	flag.Usage = usage
 
@@ -296,6 +310,31 @@ func main() {
 			return
 		}
 		fmt.Println("Success! But you still have to confirm it using the `cluster` command.")
+	case "config":
+		conf, err := client.AdminConfig(deadline, addresses[0], config.TLSConfig)
+		if err != nil {
+			printError(err)
+			return
+		}
+
+		fmt.Printf("Version:         %d\n"+
+			"MemLimit:        %s\n"+
+			"ThreadNR:        %d\n"+
+			"TCPTimeout:      %dms\n"+
+			"MaxConn:         %d\n"+
+			"Raft:            %t\n"+
+			"JoinedCluster:   %t\n"+
+			"Admin:           %t\n"+
+			"WarmedUp:        %t\n",
+			conf.Version,
+			sizeString(conf.MemLimit),
+			conf.ThreadNR,
+			conf.TCPTimeout,
+			conf.MaxConn,
+			conf.Raft,
+			conf.JoinedCluster,
+			conf.Admin,
+			conf.WarmedUp)
 	case "leader":
 		leader, err := client.AdminLeader(deadline, addresses[0], config.TLSConfig)
 		if err != nil {
