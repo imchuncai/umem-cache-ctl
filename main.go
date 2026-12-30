@@ -60,7 +60,7 @@ func usage() {
 Usage:
   umem-cache-ctl [-tls-key <path> -tls-cert <path> -tls-ca-cert <path>]
                  [-timeout <seconds>] <init|change|config|leader|cluster|
-		 cluster-volatile|stat|stats|warmup>
+		 cluster-volatile|stat|stats|tls-reinit|warmup>
 		 <address...>
 
 Example:
@@ -390,6 +390,15 @@ func main() {
 		}
 
 		printStats(clients)
+	case "tls-reinit":
+		for _, address := range addresses {
+			err := client.AdminTLSReinit(deadline, address, config.TLSConfig)
+			if err != nil {
+				printError(fmt.Errorf("tls-reinit %s failed: %w", address, err))
+				return
+			}
+		}
+		fmt.Println("Success!")
 	case "warmup":
 		for _, address := range addresses {
 			err := warmup(deadline, address, config)
